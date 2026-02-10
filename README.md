@@ -1,36 +1,40 @@
-# LEARNINGMLOPs
+# AI-MICROEXPRESSION-ANALYZER
 
-A learning project for exploring Machine Learning Operations (MLOps) concepts and practices.
+Real-time facial micro-expression analysis system that estimates **stress, hesitation, and emotional leakage** while a person speaks — powered by **MediaPipe Face Mesh (478 landmarks)** and **OpenCV**.
 
-## Project Structure
 
-- `new.py` - Python script for the project
 
-## Getting Started
+## 📁 Project Structure
 
-### Prerequisites
-- Python 3.x
-- pip (Python package manager)
-
-### Installation
-
-1. Clone the repository:
-```bash
-git clone https://github.com/yourusername/LEARNINGMLOPs.git
-cd LEARNINGMLOPs
 ```
+AI-MicroExpression-Analyzer/
+├── __init__.py              # Package marker
+├── face_mesh_module.py      # MediaPipe FaceLandmarker wrapper & camera stream
+├── feature_engineering.py   # Extract 5 facial features from 478 landmarks
+├── stress_model.py          # Weighted heuristic stress estimator
+├── data_logger.py           # CSV session logger
+├── dashboard.py             # Terminal text dashboard
+├── main.py                  # Entry-point: OpenCV visual overlay + main loop
+└── face_landmarker.task     # MediaPipe model (downloaded at setup)
 
-2. Install dependencies (if any):
-```bash
-pip install -r requirements.txt
-```
+## ✨ Features
 
-## Usage
+| Capability | How it works |
+|---|---|
+| **Eyebrow movement** | Tracks vertical distance between brow landmarks and upper eyelid anchor |
+| **Lip tension** | Computes mouth width / height ratio; clenched lips → high tension |
+| **Blink rate** | Eye Aspect Ratio (EAR) per frame; counts blink events per minute |
+| **Head micro-nods** | Frame-to-frame nose-tip Y delta normalized by head length |
+| **Facial symmetry** | Left-cheek vs right-cheek distance to nose tip |
 
-Run the main script:
-```bash
-python new.py
-```
+All five signals are fused with a weighted heuristic model to produce a single **stress score** mapped to three output levels:
+
+| Level | Indicator |
+|---|---|
+| 🟢 **Calm** | Score < 0.35 |
+| 🟡 **Slight Stress** | 0.35 ≤ Score < 0.65 |
+| 🔴 **High Stress / Possible Deception** | Score ≥ 0.65 |
+
 
 ## Contributing
 
