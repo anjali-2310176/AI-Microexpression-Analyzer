@@ -33,6 +33,17 @@ class LandmarkFrame:
     timestamp: float
     landmarks: np.ndarray  # shape: (478, 3) – 468 mesh + 10 iris
     image: Optional[np.ndarray] = None
+    face_index: int = 0  # Index of the face in multi-face detection
+
+
+@dataclass
+class MultiFaceFrame:
+    """Holds landmark data for multiple faces in a single frame."""
+
+    timestamp: float
+    faces: list  # List of LandmarkFrame objects
+    image: Optional[np.ndarray] = None
+    num_faces: int = 0
 
 
 class FaceMeshProcessor:
@@ -40,9 +51,9 @@ class FaceMeshProcessor:
 
     def __init__(
         self,
-        max_num_faces: int = 1,
-        min_detection_confidence: float = 0.5,
-        min_tracking_confidence: float = 0.5,
+        max_num_faces: int = 4,
+        min_detection_confidence: float = 0.7,
+        min_tracking_confidence: float = 0.7,
         running_mode: VisionRunningMode = VisionRunningMode.IMAGE,
     ) -> None:
         options = FaceLandmarkerOptions(
@@ -51,14 +62,23 @@ class FaceMeshProcessor:
             num_faces=max_num_faces,
             min_face_detection_confidence=min_detection_confidence,
             min_tracking_confidence=min_tracking_confidence,
-            output_face_blendshapes=False,
-            output_facial_transformation_matrixes=False,
+            output_face_blendshapes=True,
+            output_facial_transformation_matrixes=True,
         )
         self._landmarker = FaceLandmarker.create_from_options(options)
         self._running_mode = running_mode
         self._frame_ts_ms: int = 0  # monotonic counter for VIDEO mode
+        self._max_num_faces = max_num_faces
 
     def process(self, image_bgr: np.ndarray) -> Optional[LandmarkFrame]:
+        """Process single face (primary/largest face)."""
+        multi_result = self.process_multi(image_bgr)
+        if multi_result is None or multi_result.num_faces == 0:
+            return None
+        return multi_result.faces[0]
+
+    def process_multi(self, image_bgr: np.ndarray) -> Optional[MultiFaceFrame]:
+        """Process multiple faces and return all detected faces."""
         image_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=image_rgb)
 
@@ -71,12 +91,24 @@ class FaceMeshProcessor:
         if not result.face_landmarks:
             return None
 
-        face_lms = result.face_landmarks[0]
-        coords = np.array(
-            [[lm.x, lm.y, lm.z] for lm in face_lms], dtype=np.float32
-        )
-        return LandmarkFrame(
-            timestamp=time.time(), landmarks=coords, image=image_bgr
+        timestamp = time.time()
+        faces = []
+        for idx, face_lms in enumerate(result.face_landmarks):
+            coords = np.array(
+                [[lm.x, lm.y, lm.z] for lm in face_lms], dtype=np.float32
+            )
+            faces.append(LandmarkFrame(
+                timestamp=timestamp,
+                landmarks=coords,
+                image=image_bgr,
+                face_index=idx
+            ))
+
+        return MultiFaceFrame(
+            timestamp=timestamp,
+            faces=faces,
+            image=image_bgr,
+            num_faces=len(faces)
         )
 
     def close(self) -> None:
@@ -91,18 +123,22 @@ class FaceMeshProcessor:
 
 def iter_landmarks_from_camera(
     camera_index: int = 0,
-    width: int = 640,
-    height: int = 480,
+    width: int = 1280,
+    height: int = 720,
     fps: int = 30,
+    max_faces: int = 4,
 ) -> Generator[LandmarkFrame, None, None]:
+    """Yield primary face landmarks from camera stream."""
     cap = cv2.VideoCapture(camera_index)
     if not cap.isOpened():
         raise RuntimeError("Unable to open camera.")
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     cap.set(cv2.CAP_PROP_FPS, fps)
+    cap.set(cv2.CAP_PROP_AUTOFOCUS, 1)  # Enable autofocus for better clarity
+    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)  # Enable auto exposure
 
-    with FaceMeshProcessor(running_mode=VisionRunningMode.VIDEO) as processor:
+    with FaceMeshProcessor(max_num_faces=max_faces, running_mode=VisionRunningMode.VIDEO) as processor:
         try:
             while True:
                 success, frame = cap.read()
@@ -112,6 +148,37 @@ def iter_landmarks_from_camera(
                 if landmark_frame is None:
                     continue
                 yield landmark_frame
+        finally:
+            cap.release()
+
+
+def iter_multi_landmarks_from_camera(
+    camera_index: int = 0,
+    width: int = 1280,
+    height: int = 720,
+    fps: int = 30,
+    max_faces: int = 4,
+) -> Generator[MultiFaceFrame, None, None]:
+    """Yield multi-face landmarks from camera stream."""
+    cap = cv2.VideoCapture(camera_index)
+    if not cap.isOpened():
+        raise RuntimeError("Unable to open camera.")
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    cap.set(cv2.CAP_PROP_FPS, fps)
+    cap.set(cv2.CAP_PROP_AUTOFOCUS, 1)
+    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)
+
+    with FaceMeshProcessor(max_num_faces=max_faces, running_mode=VisionRunningMode.VIDEO) as processor:
+        try:
+            while True:
+                success, frame = cap.read()
+                if not success:
+                    break
+                multi_frame = processor.process_multi(frame)
+                if multi_frame is None:
+                    continue
+                yield multi_frame
         finally:
             cap.release()
 
